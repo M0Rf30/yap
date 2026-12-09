@@ -248,10 +248,6 @@ func TestExtractDataTar_ConffileNotOverwritten(t *testing.T) {
 	assert.Equal(t, localEdit, string(got), "conffile must not be overwritten on upgrade")
 }
 
-// ── TestExtractTarDir ─────────────────────────────────────────────────────────
-
-// TestExtractTarDir_CreatesDirectory verifies that extractTarDir creates the
-// target directory with the mode from the tar header.
 // TestExtractTar_ReplacesFileWithoutTruncatingIt pins that an upgrade writes
 // a new inode and renames it into place, as dpkg does. Truncating the old
 // file in place corrupts it for every process that has it open or mapped:
@@ -284,6 +280,10 @@ func TestExtractTar_ReplacesFileWithoutTruncatingIt(t *testing.T) {
 	assert.NoFileExists(t, path+".dpkg-new")
 }
 
+// ── TestExtractTarDir ─────────────────────────────────────────────────────────
+
+// TestExtractTarDir_CreatesDirectory verifies that extractTarDir creates the
+// target directory with the mode from the tar header.
 func TestExtractTarDir_CreatesDirectory(t *testing.T) {
 	t.Parallel()
 
