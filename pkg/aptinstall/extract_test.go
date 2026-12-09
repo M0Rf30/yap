@@ -7,6 +7,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -251,6 +252,38 @@ func TestExtractDataTar_ConffileNotOverwritten(t *testing.T) {
 
 // TestExtractTarDir_CreatesDirectory verifies that extractTarDir creates the
 // target directory with the mode from the tar header.
+// TestExtractTar_ReplacesFileWithoutTruncatingIt pins that an upgrade writes
+// a new inode and renames it into place, as dpkg does. Truncating the old
+// file in place corrupts it for every process that has it open or mapped:
+// upgrading libc6 that way crashed the shells running the build.
+func TestExtractTar_ReplacesFileWithoutTruncatingIt(t *testing.T) {
+	t.Parallel()
+
+	tmp := t.TempDir()
+	path := filepath.Join(tmp, "etc", "myconf")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	require.NoError(t, os.WriteFile(path, []byte("old\n"), 0o644))
+
+	inUse, err := os.Open(path)
+	require.NoError(t, err)
+
+	defer func() { _ = inUse.Close() }()
+
+	dataTar := makeDataTarGz(t, tmp, []byte("new\n"))
+	require.NoError(t, aptinstall.ExtractDataTarWithConffilesForTesting(dataTar, tmp, nil))
+
+	got, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, "new\n", string(got))
+
+	old := make([]byte, 16)
+	n, err := inUse.ReadAt(old, 0)
+	require.ErrorIs(t, err, io.EOF)
+	assert.Equal(t, "old\n", string(old[:n]), "the open file was truncated in place")
+
+	assert.NoFileExists(t, path+".dpkg-new")
+}
+
 func TestExtractTarDir_CreatesDirectory(t *testing.T) {
 	t.Parallel()
 
