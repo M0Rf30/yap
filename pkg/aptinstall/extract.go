@@ -259,22 +259,49 @@ func copyFile(src, dst string, mode os.FileMode) error {
 
 	defer func() { _ = in.Close() }()
 
-	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, mode) //nolint:gosec
+	return replaceFile(dst, in, mode)
+}
+
+// replaceFile writes r to path.dpkg-new and renames it over path, as dpkg
+// does. Truncating path in place would corrupt the pages of a file that
+// running processes have mapped: upgrading libc6 that way crashes every shell
+// in the container, including the caller's.
+func replaceFile(path string, r io.Reader, mode os.FileMode) error {
+	tmpPath := path + ".dpkg-new"
+
+	// nolint:gosec // G304: path is constrained by safepath.Join; G306: mode is from tar header
+	f, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
 	if err != nil {
 		return err
 	}
 
-	if _, err := io.Copy(out, in); err != nil { //nolint:gosec // trusted package payload
-		_ = out.Close()
+	if _, err := io.Copy(f, r); err != nil { //nolint:gosec // trusted package payload
+		_ = f.Close()
+		_ = os.Remove(tmpPath)
 
 		return err
 	}
 
-	if err := out.Close(); err != nil {
+	if err := f.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+
 		return err
 	}
 
-	return os.Chmod(dst, mode)
+	// Chmod after close: OpenFile applies the umask, the tar header mode wins.
+	if err := os.Chmod(tmpPath, mode); err != nil {
+		_ = os.Remove(tmpPath)
+
+		return err
+	}
+
+	if err := os.Rename(tmpPath, path); err != nil {
+		_ = os.Remove(tmpPath)
+
+		return err
+	}
+
+	return nil
 }
 
 // extractTarFile extracts a regular file from a tar entry, respecting conffiles.
@@ -310,31 +337,11 @@ func extractTarFile(
 		_ = os.Remove(fullPath)
 	}
 
-	// Create the file.
-	// nolint:gosec // G304: fullPath is constrained by safepath.Join; G306: mode is from tar header
-	f, err := os.OpenFile(fullPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, tarMode(hdr))
-	if err != nil {
-		return errors.Wrap(err, errors.ErrTypeFileSystem, "create file").
-			WithOperation("extractTarFile").WithContext("path", fullPath)
-	}
-
 	// Limit file size to prevent decompression bombs (2GB max per file).
 	const maxFileSize = 2 * 1024 * 1024 * 1024
 
-	if _, err := io.Copy(f, io.LimitReader(tr, maxFileSize)); err != nil {
-		_ = f.Close()
-
+	if err := replaceFile(fullPath, io.LimitReader(tr, maxFileSize), tarMode(hdr)); err != nil {
 		return errors.Wrap(err, errors.ErrTypeFileSystem, "write file").
-			WithOperation("extractTarFile").WithContext("path", fullPath)
-	}
-
-	if err := f.Close(); err != nil {
-		return errors.Wrap(err, errors.ErrTypeFileSystem, "close file").
-			WithOperation("extractTarFile").WithContext("path", fullPath)
-	}
-
-	if err := os.Chmod(fullPath, tarMode(hdr)); err != nil {
-		return errors.Wrap(err, errors.ErrTypeFileSystem, "chmod file").
 			WithOperation("extractTarFile").WithContext("path", fullPath)
 	}
 
