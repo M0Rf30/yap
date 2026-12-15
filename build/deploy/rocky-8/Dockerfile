@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-ARG GO_VERSION=1.27.4
+ARG GO_VERSION=1.27.5
 
 # Build stage
 FROM golang:${GO_VERSION}-alpine AS builder
@@ -42,7 +42,7 @@ FROM rockylinux/rockylinux:8
 # Build arguments for runtime stage
 ARG VERSION=dev
 ARG TARGETARCH=amd64
-ARG GO_VERSION=1.27.4
+ARG GO_VERSION=1.27.5
 
 # Metadata labels
 LABEL org.opencontainers.image.title="yap-rocky-8"

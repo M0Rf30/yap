@@ -3,7 +3,7 @@
 # Published as ghcr.io/m0rf30/yap-mcp and referenced by server.json for the
 # Model Context Protocol registry (registryType: oci).
 
-ARG GO_VERSION=1.27.4
+ARG GO_VERSION=1.27.5
 
 FROM --platform=$BUILDPLATFORM golang:${GO_VERSION}-alpine AS build
 WORKDIR /src
