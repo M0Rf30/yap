@@ -282,6 +282,7 @@ func (src *Source) getURL(ctx context.Context, protocol, dloadFilePath string) e
 			PackageName: src.PkgName,
 			SourceName:  src.SourceItemPath,
 			Progress:    shell.MultiPrinter.Writer,
+			Verify:      src.validateSource,
 		})
 	}
 }

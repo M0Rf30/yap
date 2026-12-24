@@ -125,6 +125,10 @@ type Options struct {
 	SourceName string
 	// Progress receives the progress bar; nil disables it.
 	Progress io.Writer
+	// Verify checks a file downloaded from the mirror before it is accepted; an
+	// error makes File use the original URL. The caller still has to check the
+	// finished file, because Verify is not called on the original URL's file.
+	Verify func(path string) error
 }
 
 // File downloads uri to destination with resume, retry and context-aware
@@ -132,25 +136,45 @@ type Options struct {
 // pending retry backoff; the partial file is kept for the next run.
 //
 // With YAP_SOURCE_MIRROR set the mirror is tried first, and uri itself when the
-// mirror cannot deliver the file.
+// mirror cannot deliver the file or opts.Verify rejects it.
 func File(ctx context.Context, destination, uri string, opts Options) error {
 	mirror := mirrorURL(uri)
 	if mirror == "" {
 		return file(ctx, destination, uri, false, opts)
 	}
 
-	err := file(ctx, destination, mirror, true, opts)
+	err := fileFromMirror(ctx, destination, mirror, opts)
 	if err == nil || ctx.Err() != nil {
 		return err
 	}
 
 	logger.Warn(i18n.T("logger.download.warn.mirror_failed"), "url", uri, "error", err)
 
-	// A partial file from the mirror must not be continued from the origin.
-	_ = os.Remove(destination + ".part")
-	_ = os.Remove(destination + ".part.meta")
-
 	return file(ctx, destination, uri, false, opts)
+}
+
+// fileFromMirror downloads mirror next to destination and moves it into place
+// once opts.Verify accepts it. The separate path keeps the mirror's partial
+// file apart from the one the original URL may have left for resuming.
+func fileFromMirror(ctx context.Context, destination, mirror string, opts Options) error {
+	staged := destination + ".mirror"
+
+	err := file(ctx, staged, mirror, true, opts)
+	if err == nil && opts.Verify != nil {
+		err = opts.Verify(staged)
+	}
+
+	if err == nil {
+		err = os.Rename(staged, destination)
+	}
+
+	if err != nil && ctx.Err() == nil {
+		_ = os.Remove(staged)
+		_ = os.Remove(staged + ".part")
+		_ = os.Remove(staged + ".part.meta")
+	}
+
+	return err
 }
 
 // file downloads uri, which is a mirror address when fromMirror is set.

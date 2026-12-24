@@ -5,12 +5,14 @@ package fetch
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestMirrorURL(t *testing.T) {
@@ -115,6 +117,82 @@ func TestFileFallsBackToOrigin(t *testing.T) {
 
 	if len(*originAuth) != 1 || (*originAuth)[0] != "" {
 		t.Errorf("origin Authorization = %q", *originAuth)
+	}
+}
+
+// A file the caller rejects is dropped and fetched from the origin instead.
+func TestFileFallsBackWhenVerifyRejectsMirrorFile(t *testing.T) {
+	origin, _ := serve(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("origin"))
+	})
+	mirror, _ := serve(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("<html>login</html>"))
+	})
+
+	t.Setenv(MirrorEnv, mirror)
+
+	destination := filepath.Join(t.TempDir(), "out.txt")
+	opts := fastOpts(0)
+	opts.Verify = func(path string) error {
+		if path == destination {
+			t.Error("unverified mirror file was written to the destination")
+		}
+
+		return errors.New("checksum mismatch")
+	}
+
+	if err := File(context.Background(), destination, origin+"/a.txt", opts); err != nil {
+		t.Fatalf("File failed: %v", err)
+	}
+
+	data, err := os.ReadFile(destination) //nolint:gosec
+	if err != nil || string(data) != "origin" {
+		t.Errorf("content = %q, %v, want origin", data, err)
+	}
+
+	left, err := filepath.Glob(destination + ".*")
+	if err != nil || len(left) != 0 {
+		t.Errorf("left over files: %v, %v", left, err)
+	}
+}
+
+// A partial download from the origin survives a mirror that lacks the file.
+func TestFileResumesOriginAfterMirrorFails(t *testing.T) {
+	var resumedFrom string
+
+	origin, _ := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		resumedFrom = r.Header.Get("Range")
+
+		w.Header().Set("ETag", `"v1"`)
+		http.ServeContent(w, r, "a.txt", time.Time{}, strings.NewReader("origin"))
+	})
+	mirror, _ := serve(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+	})
+
+	t.Setenv(MirrorEnv, mirror)
+
+	destination := filepath.Join(t.TempDir(), "out.txt")
+	for name, content := range map[string]string{
+		destination + ".part":      "ori",
+		destination + ".part.meta": `{"etag":"\"v1\""}`,
+	} {
+		if err := os.WriteFile(name, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := File(context.Background(), destination, origin+"/a.txt", fastOpts(0)); err != nil {
+		t.Fatalf("File failed: %v", err)
+	}
+
+	data, err := os.ReadFile(destination) //nolint:gosec
+	if err != nil || string(data) != "origin" {
+		t.Errorf("content = %q, %v, want origin", data, err)
+	}
+
+	if resumedFrom != "bytes=3-" {
+		t.Errorf("origin Range = %q, want bytes=3-", resumedFrom)
 	}
 }
 

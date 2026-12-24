@@ -144,3 +144,40 @@ func TestSource_Get_CompleteDownloadRenamedIntoPlace(t *testing.T) {
 	assert.Equal(t, body, got)
 	assert.NoFileExists(t, filepath.Join(startDir, "payload.bin.part"))
 }
+
+// Not parallel: sets the mirror environment and the global retry budget.
+func TestSource_Get_WrongMirrorFileFallsBack(t *testing.T) {
+	old := fetch.MaxRetries()
+
+	fetch.SetMaxRetries(0)
+
+	defer fetch.SetMaxRetries(old)
+
+	serve := func(body string) string {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(body))
+		}))
+		t.Cleanup(server.Close)
+
+		return server.URL
+	}
+
+	origin := serve("right")
+
+	t.Setenv(fetch.MirrorEnv, serve("wrong"))
+
+	sum := sha256.Sum256([]byte("right"))
+	startDir := t.TempDir()
+	src := &Source{
+		SourceItemURI: origin + "/payload.bin",
+		StartDir:      startDir,
+		SrcDir:        t.TempDir(),
+		Hash:          hex.EncodeToString(sum[:]),
+	}
+
+	require.NoError(t, src.Get())
+
+	got, err := os.ReadFile(filepath.Join(startDir, "payload.bin"))
+	require.NoError(t, err)
+	assert.Equal(t, "right", string(got))
+}

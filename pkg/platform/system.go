@@ -213,6 +213,9 @@ func GOSetupContext(ctx context.Context) error {
 		PackageName: "yap",
 		SourceName:  "go-toolchain",
 		Progress:    shell.MultiPrinter.Writer,
+		Verify: func(path string) error {
+			return verifyGoArchive(ctx, path, archiveURL)
+		},
 	}); err != nil {
 		return errors.Wrap(err, errors.ErrTypeBuild,
 			i18n.T("errors.platform.download_go_archive_failed")).
