@@ -146,7 +146,7 @@ func TestSource_Get_CompleteDownloadRenamedIntoPlace(t *testing.T) {
 }
 
 // Not parallel: sets the mirror environment and the global retry budget.
-func TestSource_Get_WrongMirrorFileFallsBack(t *testing.T) {
+func TestSource_Get_Mirror(t *testing.T) {
 	old := fetch.MaxRetries()
 
 	fetch.SetMaxRetries(0)
@@ -162,22 +162,39 @@ func TestSource_Get_WrongMirrorFileFallsBack(t *testing.T) {
 		return server.URL
 	}
 
-	origin := serve("right")
+	origin := serve("origin")
 
-	t.Setenv(fetch.MirrorEnv, serve("wrong"))
+	t.Setenv(fetch.MirrorEnv, serve("mirror"))
 
-	sum := sha256.Sum256([]byte("right"))
-	startDir := t.TempDir()
-	src := &Source{
-		SourceItemURI: origin + "/payload.bin",
-		StartDir:      startDir,
-		SrcDir:        t.TempDir(),
-		Hash:          hex.EncodeToString(sum[:]),
+	sum := func(body string) string {
+		digest := sha256.Sum256([]byte(body))
+
+		return hex.EncodeToString(digest[:])
 	}
 
-	require.NoError(t, src.Get())
+	tests := []struct {
+		name string
+		src  Source
+		want string
+	}{
+		{"matching file", Source{Hash: sum("mirror")}, "mirror"},
+		{"wrong file falls back", Source{Hash: sum("origin")}, "origin"},
+		{"SKIP bypasses the mirror", Source{Hash: skipValue}, "origin"},
+		{"skipped hash check bypasses the mirror", Source{Hash: sum("mirror"), SkipHashCheck: true}, "origin"},
+	}
 
-	got, err := os.ReadFile(filepath.Join(startDir, "payload.bin"))
-	require.NoError(t, err)
-	assert.Equal(t, "right", string(got))
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			src := tt.src
+			src.SourceItemURI = origin + "/payload.bin"
+			src.StartDir = t.TempDir()
+			src.SrcDir = t.TempDir()
+
+			require.NoError(t, src.Get())
+
+			got, err := os.ReadFile(filepath.Join(src.StartDir, "payload.bin"))
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, string(got))
+		})
+	}
 }

@@ -128,6 +128,7 @@ type Options struct {
 	// Verify checks a file downloaded from the mirror before it is accepted; an
 	// error makes File use the original URL. The caller still has to check the
 	// finished file, because Verify is not called on the original URL's file.
+	// Nil skips the mirror: a stale or wrong copy there would go unnoticed.
 	Verify func(path string) error
 }
 
@@ -135,11 +136,11 @@ type Options struct {
 // progress reporting. Cancelling ctx aborts the in-flight transfer and any
 // pending retry backoff; the partial file is kept for the next run.
 //
-// With YAP_SOURCE_MIRROR set the mirror is tried first, and uri itself when the
-// mirror cannot deliver the file or opts.Verify rejects it.
+// With YAP_SOURCE_MIRROR and opts.Verify set the mirror is tried first, and uri
+// itself when the mirror cannot deliver the file or opts.Verify rejects it.
 func File(ctx context.Context, destination, uri string, opts Options) error {
 	mirror := mirrorURL(uri)
-	if mirror == "" {
+	if mirror == "" || opts.Verify == nil {
 		return file(ctx, destination, uri, false, opts)
 	}
 
@@ -160,7 +161,7 @@ func fileFromMirror(ctx context.Context, destination, mirror string, opts Option
 	staged := destination + ".mirror"
 
 	err := file(ctx, staged, mirror, true, opts)
-	if err == nil && opts.Verify != nil {
+	if err == nil {
 		err = opts.Verify(staged)
 	}
 

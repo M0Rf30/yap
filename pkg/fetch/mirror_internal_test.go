@@ -54,11 +54,19 @@ func serve(t *testing.T, handler http.HandlerFunc) (base string, auth *[]string)
 	return server.URL, auth
 }
 
+// mirrorOpts returns options that let File use the mirror and accept its file.
+func mirrorOpts() Options {
+	opts := fastOpts(0)
+	opts.Verify = func(string) error { return nil }
+
+	return opts
+}
+
 func fetchString(t *testing.T, uri string) string {
 	t.Helper()
 
 	destination := filepath.Join(t.TempDir(), "out.txt")
-	if err := File(context.Background(), destination, uri, fastOpts(0)); err != nil {
+	if err := File(context.Background(), destination, uri, mirrorOpts()); err != nil {
 		t.Fatalf("File failed: %v", err)
 	}
 
@@ -182,7 +190,7 @@ func TestFileResumesOriginAfterMirrorFails(t *testing.T) {
 		}
 	}
 
-	if err := File(context.Background(), destination, origin+"/a.txt", fastOpts(0)); err != nil {
+	if err := File(context.Background(), destination, origin+"/a.txt", mirrorOpts()); err != nil {
 		t.Fatalf("File failed: %v", err)
 	}
 
