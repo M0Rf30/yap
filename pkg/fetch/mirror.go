@@ -21,6 +21,20 @@ const (
 	MirrorTokenEnv = "YAP_SOURCE_MIRROR_TOKEN" //nolint:gosec // variable name, not a credential
 )
 
+// MirrorEnviron returns the mirror settings present in the environment, for
+// passing on to a build container.
+func MirrorEnviron() map[string]string {
+	env := map[string]string{}
+
+	for _, name := range []string{MirrorEnv, MirrorTokenEnv} {
+		if value := os.Getenv(name); value != "" {
+			env[name] = value
+		}
+	}
+
+	return env
+}
+
 // mirrorURL returns the address of uri on the configured mirror, or "" when
 // there is no mirror or uri cannot be mirrored: other schemes, URLs carrying
 // credentials, and URLs with a query, which a path-based mirror cannot key.

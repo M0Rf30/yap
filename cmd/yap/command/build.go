@@ -315,13 +315,7 @@ const containerProjectMount = "/project"
 // the source mirror settings and, when signing, the passphrase. Secrets travel
 // this way rather than on argv so they are not visible through `ps`.
 func forwardedBuildEnv() map[string]string {
-	env := map[string]string{}
-
-	for _, name := range []string{fetch.MirrorEnv, fetch.MirrorTokenEnv} {
-		if value := os.Getenv(name); value != "" {
-			env[name] = value
-		}
-	}
+	env := fetch.MirrorEnviron()
 
 	if sign {
 		pass := signPassphrase

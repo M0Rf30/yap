@@ -13,7 +13,26 @@ import (
 	"testing"
 )
 
+func TestBuildEnvFromArgsForwardsMirror(t *testing.T) {
+	t.Setenv("YAP_SOURCE_MIRROR", "https://mirror.test")
+	t.Setenv("YAP_SOURCE_MIRROR_TOKEN", "secret")
+
+	want := map[string]string{
+		"YAP_SOURCE_MIRROR":       "https://mirror.test",
+		"YAP_SOURCE_MIRROR_TOKEN": "secret",
+		"YAP_SIGN_PASSPHRASE":     "pw",
+	}
+
+	got := buildEnvFromArgs(&buildArgs{Sign: true, SignPassphrase: "pw"})
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+}
+
 func TestBuildEnvFromArgs(t *testing.T) {
+	t.Setenv("YAP_SOURCE_MIRROR", "")
+	t.Setenv("YAP_SOURCE_MIRROR_TOKEN", "")
+
 	cases := []struct {
 		name string
 		args buildArgs
