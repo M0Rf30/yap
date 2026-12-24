@@ -405,7 +405,7 @@ yap completion <shell>                # Generate shell completion (bash/zsh/fish
 --ssh-password pass, -p     # Password for SSH source access
 --source-retries <n>        # Retries after first attempt for source/gensum/toolchain downloads (default 3; env: YAP_SOURCE_MAX_RETRIES)
 # YAP_SOURCE_MIRROR=<url>     # Env only: try https://host/path at <url>/host/path first, then the original URL; not used by gensum, for SKIP checksums or with --skip-hash-check
-# YAP_SOURCE_MIRROR_TOKEN     # Env only: bearer token for the mirror, never sent to other hosts
+# YAP_SOURCE_MIRROR_TOKEN     # Env only: bearer token for the mirror, never sent to other hosts; build scripts can read it, so use a read-only token
 
 # Cross-compilation
 --target-arch arm64, -t     # Cross-compile for target architecture
