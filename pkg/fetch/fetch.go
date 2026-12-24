@@ -195,6 +195,7 @@ func file(ctx context.Context, destination, uri string, fromMirror bool, opts Op
 	})
 
 	if fromMirror {
+		limitMirrorWait(client.HTTP())
 		authorizeMirror(client.HTTP(), uri)
 	}
 

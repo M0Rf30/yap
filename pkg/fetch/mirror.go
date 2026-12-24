@@ -4,10 +4,12 @@
 package fetch
 
 import (
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"strings"
+	"time"
 )
 
 const (
@@ -35,6 +37,26 @@ func mirrorURL(uri string) string {
 	}
 
 	return base + "/" + u.Host + u.EscapedPath()
+}
+
+// mirrorDialTimeout bounds one connection attempt to the mirror.
+const mirrorDialTimeout = 10 * time.Second
+
+// mirrorHeaderTimeout bounds the wait for the mirror's response headers. It
+// leaves room for a mirror that first fetches the file itself.
+var mirrorHeaderTimeout = 30 * time.Second
+
+// limitMirrorWait shortens the connection and header timeouts of client, so an
+// unresponsive mirror does not hold up the original URL for minutes. The retry
+// budget stays: the mirror may hold the only copy left of a file.
+func limitMirrorWait(client *http.Client) {
+	transport, ok := client.Transport.(*http.Transport)
+	if !ok {
+		return
+	}
+
+	transport.DialContext = (&net.Dialer{Timeout: mirrorDialTimeout}).DialContext
+	transport.ResponseHeaderTimeout = mirrorHeaderTimeout
 }
 
 // mirrorAuth adds the mirror token to requests for the mirror's own origin, so

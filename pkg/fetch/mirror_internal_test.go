@@ -204,6 +204,30 @@ func TestFileResumesOriginAfterMirrorFails(t *testing.T) {
 	}
 }
 
+func TestFileFallsBackWhenMirrorDoesNotAnswer(t *testing.T) {
+	old := mirrorHeaderTimeout
+	mirrorHeaderTimeout = 50 * time.Millisecond
+
+	t.Cleanup(func() { mirrorHeaderTimeout = old })
+
+	origin, _ := serve(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("origin"))
+	})
+	mirror, _ := serve(t, func(_ http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-time.After(5 * time.Second):
+			t.Error("mirror request was not abandoned")
+		}
+	})
+
+	t.Setenv(MirrorEnv, mirror)
+
+	if got := fetchString(t, origin+"/a.txt"); got != "origin" {
+		t.Errorf("content = %q, want origin", got)
+	}
+}
+
 func TestMirrorTokenNotSentOnRedirect(t *testing.T) {
 	other, otherAuth := serve(t, func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte("elsewhere"))
