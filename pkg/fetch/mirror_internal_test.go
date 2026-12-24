@@ -1,0 +1,139 @@
+// SPDX-FileCopyrightText: 2021-2026 Gianluca Boiano
+// SPDX-License-Identifier: GPL-3.0-only
+
+package fetch
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestMirrorURL(t *testing.T) {
+	const base = "https://mirror.test/repos/raw"
+
+	tests := []struct{ name, mirror, uri, want string }{
+		{"no mirror", "", "https://nginx.org/a.tar.gz", ""},
+		{"https", base, "https://nginx.org/download/a.tar.gz", base + "/nginx.org/download/a.tar.gz"},
+		{"http and trailing slash", base + "/", "http://nginx.org/a.tar.gz", base + "/nginx.org/a.tar.gz"},
+		{"escaped path", base, "https://nginx.org/a%2Bb.tar.gz", base + "/nginx.org/a%2Bb.tar.gz"},
+		{"ftp", base, "ftp://nginx.org/a.tar.gz", ""},
+		{"credentials", base, "https://user:pw@nginx.org/a.tar.gz", ""},
+		{"query", base, "https://nginx.org/get?f=a.tar.gz", ""},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv(MirrorEnv, tt.mirror)
+
+			if got := mirrorURL(tt.uri); got != tt.want {
+				t.Errorf("mirrorURL(%q) = %q, want %q", tt.uri, got, tt.want)
+			}
+		})
+	}
+}
+
+// serve starts a server and returns its URL and the Authorization headers seen.
+func serve(t *testing.T, handler http.HandlerFunc) (base string, auth *[]string) {
+	t.Helper()
+
+	auth = &[]string{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		*auth = append(*auth, r.Header.Get("Authorization"))
+
+		handler(w, r)
+	}))
+	t.Cleanup(server.Close)
+
+	return server.URL, auth
+}
+
+func fetchString(t *testing.T, uri string) string {
+	t.Helper()
+
+	destination := filepath.Join(t.TempDir(), "out.txt")
+	if err := File(context.Background(), destination, uri, fastOpts(0)); err != nil {
+		t.Fatalf("File failed: %v", err)
+	}
+
+	data, err := os.ReadFile(destination) //nolint:gosec
+	if err != nil {
+		t.Fatalf("read destination: %v", err)
+	}
+
+	return string(data)
+}
+
+func TestFileUsesMirror(t *testing.T) {
+	origin, originAuth := serve(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("origin"))
+	})
+	want := "/raw/" + strings.TrimPrefix(origin, "http://") + "/a.txt"
+	mirror, mirrorSeen := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != want {
+			t.Errorf("mirror path = %q, want %q", r.URL.Path, want)
+		}
+
+		_, _ = w.Write([]byte("mirror"))
+	})
+
+	t.Setenv(MirrorEnv, mirror+"/raw")
+	t.Setenv(MirrorTokenEnv, "secret")
+
+	if got := fetchString(t, origin+"/a.txt"); got != "mirror" {
+		t.Errorf("content = %q, want mirror", got)
+	}
+
+	if len(*originAuth) != 0 {
+		t.Errorf("origin was contacted %d times", len(*originAuth))
+	}
+
+	if len(*mirrorSeen) != 1 || (*mirrorSeen)[0] != "Bearer secret" {
+		t.Errorf("mirror Authorization = %q", *mirrorSeen)
+	}
+}
+
+// The origin serves the file when the mirror does not, and never sees the token.
+func TestFileFallsBackToOrigin(t *testing.T) {
+	origin, originAuth := serve(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("origin"))
+	})
+	mirror, _ := serve(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+	})
+
+	t.Setenv(MirrorEnv, mirror)
+	t.Setenv(MirrorTokenEnv, "secret")
+
+	if got := fetchString(t, origin+"/a.txt"); got != "origin" {
+		t.Errorf("content = %q, want origin", got)
+	}
+
+	if len(*originAuth) != 1 || (*originAuth)[0] != "" {
+		t.Errorf("origin Authorization = %q", *originAuth)
+	}
+}
+
+func TestMirrorTokenNotSentOnRedirect(t *testing.T) {
+	other, otherAuth := serve(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("elsewhere"))
+	})
+	mirror, _ := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, other+"/b.txt", http.StatusFound)
+	})
+
+	t.Setenv(MirrorEnv, mirror)
+	t.Setenv(MirrorTokenEnv, "secret")
+
+	if got := fetchString(t, "https://nginx.org/a.txt"); got != "elsewhere" {
+		t.Errorf("content = %q, want elsewhere", got)
+	}
+
+	if len(*otherAuth) != 1 || (*otherAuth)[0] != "" {
+		t.Errorf("redirect target Authorization = %q", *otherAuth)
+	}
+}

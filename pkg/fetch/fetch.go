@@ -130,7 +130,31 @@ type Options struct {
 // File downloads uri to destination with resume, retry and context-aware
 // progress reporting. Cancelling ctx aborts the in-flight transfer and any
 // pending retry backoff; the partial file is kept for the next run.
+//
+// With YAP_SOURCE_MIRROR set the mirror is tried first, and uri itself when the
+// mirror cannot deliver the file.
 func File(ctx context.Context, destination, uri string, opts Options) error {
+	mirror := mirrorURL(uri)
+	if mirror == "" {
+		return file(ctx, destination, uri, false, opts)
+	}
+
+	err := file(ctx, destination, mirror, true, opts)
+	if err == nil || ctx.Err() != nil {
+		return err
+	}
+
+	logger.Warn(i18n.T("logger.download.warn.mirror_failed"), "url", uri, "error", err)
+
+	// A partial file from the mirror must not be continued from the origin.
+	_ = os.Remove(destination + ".part")
+	_ = os.Remove(destination + ".part.meta")
+
+	return file(ctx, destination, uri, false, opts)
+}
+
+// file downloads uri, which is a mirror address when fromMirror is set.
+func file(ctx context.Context, destination, uri string, fromMirror bool, opts Options) error {
 	retries := max(opts.MaxRetries, 0)
 
 	backoff := opts.BackoffBase
@@ -144,6 +168,10 @@ func File(ctx context.Context, destination, uri string, opts Options) error {
 		Logger:    logger.Slog(),
 		Retry:     httpclient.RetryPolicy{Attempts: retries + 1, BaseDelay: backoff},
 	})
+
+	if fromMirror {
+		authorizeMirror(client.HTTP(), uri)
+	}
 
 	var bar *ProgressBar
 

@@ -1249,6 +1249,8 @@
   translation: "Downloading"
 - id: logger.download.warn.invalid_max_retries
   translation: "Invalid source-retries value in environment, using default"
+- id: logger.download.warn.mirror_failed
+  translation: "Source mirror could not deliver the file, using the original URL"
 - id: logger.gensum.info.hashed_source
   translation: "Hashed source"
 - id: logger.gensum.info.no_source_arrays_found

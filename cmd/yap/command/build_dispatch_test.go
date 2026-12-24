@@ -92,6 +92,8 @@ func TestForwardedBuildEnv(t *testing.T) {
 
 	t.Cleanup(func() { sign, signPassphrase = origSign, origPass })
 
+	t.Setenv("YAP_SOURCE_MIRROR", "")
+	t.Setenv("YAP_SOURCE_MIRROR_TOKEN", "")
 	t.Setenv("YAP_SIGN_PASSPHRASE", "")
 
 	sign, signPassphrase = false, "x"
@@ -105,6 +107,16 @@ func TestForwardedBuildEnv(t *testing.T) {
 	sign, signPassphrase = true, ""
 
 	assert.Nil(t, forwardedBuildEnv())
+
+	sign = false
+
+	t.Setenv("YAP_SOURCE_MIRROR", "https://mirror.test")
+	t.Setenv("YAP_SOURCE_MIRROR_TOKEN", "secret")
+
+	assert.Equal(t, map[string]string{
+		"YAP_SOURCE_MIRROR":       "https://mirror.test",
+		"YAP_SOURCE_MIRROR_TOKEN": "secret",
+	}, forwardedBuildEnv())
 }
 
 func TestPreparePassthroughFlags(t *testing.T) {

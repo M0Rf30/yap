@@ -1258,6 +1258,8 @@
   translation: "Scaricamento in corso"
 - id: logger.download.warn.invalid_max_retries
   translation: "Valore di source-retries non valido nell'ambiente, uso il predefinito"
+- id: logger.download.warn.mirror_failed
+  translation: "Il mirror dei sorgenti non ha fornito il file, uso l'URL originale"
 - id: logger.gensum.info.hashed_source
   translation: "Hash della sorgente calcolato"
 - id: logger.gensum.info.no_source_arrays_found
