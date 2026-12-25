@@ -125,12 +125,65 @@ type Options struct {
 	SourceName string
 	// Progress receives the progress bar; nil disables it.
 	Progress io.Writer
+	// Verify checks a file downloaded from the mirror before it is accepted; an
+	// error makes File use the original URL. The caller still has to check the
+	// finished file, because Verify is not called on the original URL's file.
+	// Nil skips the mirror: a stale or wrong copy there would go unnoticed.
+	Verify func(path string) error
 }
 
 // File downloads uri to destination with resume, retry and context-aware
 // progress reporting. Cancelling ctx aborts the in-flight transfer and any
 // pending retry backoff; the partial file is kept for the next run.
+//
+// With YAP_SOURCE_MIRROR and opts.Verify set the mirror is tried first, and uri
+// itself when the mirror cannot deliver the file or opts.Verify rejects it.
 func File(ctx context.Context, destination, uri string, opts Options) error {
+	if opts.Verify == nil {
+		return file(ctx, destination, uri, false, opts)
+	}
+
+	mirror := mirrorURL(uri)
+	if mirror == "" {
+		return file(ctx, destination, uri, false, opts)
+	}
+
+	err := fileFromMirror(ctx, destination, mirror, opts)
+	if err == nil || ctx.Err() != nil {
+		return err
+	}
+
+	logger.Warn(i18n.T("logger.download.warn.mirror_failed"), "url", uri, "error", err)
+
+	return file(ctx, destination, uri, false, opts)
+}
+
+// fileFromMirror downloads mirror next to destination and moves it into place
+// once opts.Verify accepts it. The separate path keeps the mirror's partial
+// file apart from the one the original URL may have left for resuming.
+func fileFromMirror(ctx context.Context, destination, mirror string, opts Options) error {
+	staged := destination + ".mirror"
+
+	err := file(ctx, staged, mirror, true, opts)
+	if err == nil {
+		err = opts.Verify(staged)
+	}
+
+	if err == nil {
+		err = os.Rename(staged, destination)
+	}
+
+	if err != nil && ctx.Err() == nil {
+		_ = os.Remove(staged)
+		_ = os.Remove(staged + ".part")
+		_ = os.Remove(staged + ".part.meta")
+	}
+
+	return err
+}
+
+// file downloads uri, which is a mirror address when fromMirror is set.
+func file(ctx context.Context, destination, uri string, fromMirror bool, opts Options) error {
 	retries := max(opts.MaxRetries, 0)
 
 	backoff := opts.BackoffBase
@@ -144,6 +197,11 @@ func File(ctx context.Context, destination, uri string, opts Options) error {
 		Logger:    logger.Slog(),
 		Retry:     httpclient.RetryPolicy{Attempts: retries + 1, BaseDelay: backoff},
 	})
+
+	if fromMirror {
+		limitMirrorWait(client.HTTP())
+		authorizeMirror(client.HTTP(), uri)
+	}
 
 	var bar *ProgressBar
 

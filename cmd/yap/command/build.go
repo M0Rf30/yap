@@ -311,24 +311,28 @@ func containerKeyPath(hostDir, p string) string {
 // a dispatched builder container.
 const containerProjectMount = "/project"
 
-// forwardedBuildEnv returns env vars to inject into the dispatched container.
-// The signing passphrase travels via YAP_SIGN_PASSPHRASE rather than argv so
-// it is not visible through `ps`.
+// forwardedBuildEnv returns env vars to inject into the dispatched container:
+// the source mirror settings and, when signing, the passphrase. Secrets travel
+// this way rather than on argv so they are not visible through `ps`.
 func forwardedBuildEnv() map[string]string {
-	if !sign {
+	env := fetch.MirrorEnviron()
+
+	if sign {
+		pass := signPassphrase
+		if pass == "" {
+			pass = os.Getenv("YAP_SIGN_PASSPHRASE")
+		}
+
+		if pass != "" {
+			env["YAP_SIGN_PASSPHRASE"] = pass
+		}
+	}
+
+	if len(env) == 0 {
 		return nil
 	}
 
-	pass := signPassphrase
-	if pass == "" {
-		pass = os.Getenv("YAP_SIGN_PASSPHRASE")
-	}
-
-	if pass == "" {
-		return nil
-	}
-
-	return map[string]string{"YAP_SIGN_PASSPHRASE": pass}
+	return env
 }
 
 // forwardedPrepareFlags returns the flags the chained `yap prepare` step needs

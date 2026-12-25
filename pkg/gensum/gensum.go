@@ -510,6 +510,8 @@ func downloadAndHash(
 			WithOperation("downloadAndHash")
 	}
 
+	// No Verify, so the mirror is not used: the digest recorded here must be the
+	// original file's.
 	err = fetch.File(context.Background(), destPath, uri, fetch.Options{
 		MaxRetries:  fetch.MaxRetries(),
 		PackageName: "gensum",

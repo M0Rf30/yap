@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/blake2b"
 
+	"github.com/M0Rf30/yap/v2/pkg/fetch"
 	"github.com/M0Rf30/yap/v2/pkg/gensum"
 )
 
@@ -58,6 +59,30 @@ sha256sums=('SKIP' 'SKIP')
 	result := readPKGBUILD(t, dir)
 	assert.Contains(t, result, sha256Hex(bodies["/a/archive/v1.0.tar.gz"]))
 	assert.Contains(t, result, sha256Hex(bodies["/b/archive/v1.0.tar.gz"]))
+}
+
+// The recorded digest is the original file's, whatever the mirror serves.
+func TestUpdateChecksums_IgnoresMirror(t *testing.T) {
+	serve := func(body string) string {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(body))
+		}))
+		t.Cleanup(server.Close)
+
+		return server.URL
+	}
+
+	t.Setenv(fetch.MirrorEnv, serve("mirror"))
+
+	dir := writePKGBUILD(t, `pkgname=test
+pkgver=1.0
+pkgrel=1
+source=("`+serve("origin")+`/a.tar.gz")
+sha256sums=('SKIP')
+`)
+
+	require.NoError(t, gensum.UpdateChecksums(dir))
+	assert.Contains(t, readPKGBUILD(t, dir), sha256Hex("origin"))
 }
 
 func writeLocalSource(t *testing.T, content string) (dir, pkgbuild string) {

@@ -275,6 +275,12 @@ func (src *Source) getURL(ctx context.Context, protocol, dloadFilePath string) e
 			return err
 		}
 
+		// Without a checksum to verify against, the source mirror is not used.
+		verify := src.validateSource
+		if src.skipsHashCheck() {
+			verify = nil
+		}
+
 		// The download lands on dloadFilePath+".part" and is renamed on success,
 		// so the final path only appears once a download has fully completed.
 		return fetch.File(ctx, dloadFilePath, normalizedURI, fetch.Options{
@@ -282,6 +288,7 @@ func (src *Source) getURL(ctx context.Context, protocol, dloadFilePath string) e
 			PackageName: src.PkgName,
 			SourceName:  src.SourceItemPath,
 			Progress:    shell.MultiPrinter.Writer,
+			Verify:      verify,
 		})
 	}
 }
@@ -343,6 +350,11 @@ func (src *Source) symlinkSources(symlinkSource string) error {
 	return os.Symlink(symlinkSource, symlinkTarget)
 }
 
+// skipsHashCheck reports whether the source is used without an integrity check.
+func (src *Source) skipsHashCheck() bool {
+	return src.Hash == skipValue || src.SkipHashCheck
+}
+
 // validateSource checks the integrity of the source files.
 //
 // It takes the source file path as a parameter and returns an error if any.
@@ -373,7 +385,7 @@ func (src *Source) validateSource(sourceFilePath string) error {
 			WithContext("path", sourceFilePath)
 	}
 
-	if src.Hash == skipValue || src.SkipHashCheck {
+	if src.skipsHashCheck() {
 		logger.Info(i18n.T("logger.skip_integrity_check_for"),
 			"source", src.SourceItemURI)
 

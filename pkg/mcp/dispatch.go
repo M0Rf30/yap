@@ -15,6 +15,7 @@ import (
 	"github.com/M0Rf30/yap/v2/cmd/yap/command"
 	"github.com/M0Rf30/yap/v2/pkg/container"
 	"github.com/M0Rf30/yap/v2/pkg/errors"
+	"github.com/M0Rf30/yap/v2/pkg/fetch"
 	"github.com/M0Rf30/yap/v2/pkg/shell"
 )
 
@@ -236,24 +237,21 @@ func containerImageResolutionFailure(distro, release, abs string, err error) bui
 // signing.Resolve* helpers already read YAP_SIGN_PASSPHRASE from the
 // environment — and carries the apt unverified-repo opt-in as
 // YAP_ALLOW_UNVERIFIED_REPOS so the chained `yap prepare` step (which has no
-// such flag) honours it too.
+// such flag) honours it too. The source mirror settings of the server's own
+// environment are passed on as well.
 func buildEnvFromArgs(args *buildArgs) map[string]string {
-	var env map[string]string
-
-	set := func(k, v string) {
-		if env == nil {
-			env = map[string]string{}
-		}
-
-		env[k] = v
-	}
+	env := fetch.MirrorEnviron()
 
 	if args.Sign && args.SignPassphrase != "" {
-		set("YAP_SIGN_PASSPHRASE", args.SignPassphrase)
+		env["YAP_SIGN_PASSPHRASE"] = args.SignPassphrase
 	}
 
 	if args.UnverifiedRepos {
-		set("YAP_ALLOW_UNVERIFIED_REPOS", "1")
+		env["YAP_ALLOW_UNVERIFIED_REPOS"] = "1"
+	}
+
+	if len(env) == 0 {
+		return nil
 	}
 
 	return env
