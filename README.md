@@ -404,7 +404,9 @@ yap completion <shell>                # Generate shell completion (bash/zsh/fish
 # Source access
 --ssh-password pass, -p     # Password for SSH source access
 --source-retries <n>        # Retries after first attempt for source/gensum/toolchain downloads (default 3; env: YAP_SOURCE_MAX_RETRIES)
-# YAP_SOURCE_MIRROR=<url>     # Env only: try https://host/path at <url>/host/path first, then the original URL; not used by gensum, for SKIP checksums or with --skip-hash-check
+# YAP_SOURCE_MIRROR=<url>     # Env only: try https://host/path at <url>/host/path first, then the original URL; must not contain credentials or a query
+#                             # Not used by gensum, for SKIP checksums, with --skip-hash-check, or for git sources and URLs with a query or credentials
+#                             # The Go toolchain can come from the mirror, but its checksum is always fetched from dl.google.com
 # YAP_SOURCE_MIRROR_TOKEN     # Env only: bearer token for the mirror, never sent to other hosts; build scripts can read it, so use a read-only token
 
 # Cross-compilation

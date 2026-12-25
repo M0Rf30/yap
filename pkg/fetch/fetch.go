@@ -139,8 +139,12 @@ type Options struct {
 // With YAP_SOURCE_MIRROR and opts.Verify set the mirror is tried first, and uri
 // itself when the mirror cannot deliver the file or opts.Verify rejects it.
 func File(ctx context.Context, destination, uri string, opts Options) error {
+	if opts.Verify == nil {
+		return file(ctx, destination, uri, false, opts)
+	}
+
 	mirror := mirrorURL(uri)
-	if mirror == "" || opts.Verify == nil {
+	if mirror == "" {
 		return file(ctx, destination, uri, false, opts)
 	}
 

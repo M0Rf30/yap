@@ -208,13 +208,18 @@ func GOSetupContext(ctx context.Context) error {
 	archivePath := filepath.Join(tmpDir, goArchiveName)
 	archiveURL := constants.GoArchiveURL()
 
+	expected, err := fetchGoChecksum(ctx, archiveURL)
+	if err != nil {
+		return err
+	}
+
 	if err := fetch.File(ctx, archivePath, archiveURL, fetch.Options{
 		MaxRetries:  fetch.MaxRetries(),
 		PackageName: "yap",
 		SourceName:  "go-toolchain",
 		Progress:    shell.MultiPrinter.Writer,
 		Verify: func(path string) error {
-			return verifyGoArchive(ctx, path, archiveURL)
+			return verifyFileSHA256(path, expected)
 		},
 	}); err != nil {
 		return errors.Wrap(err, errors.ErrTypeBuild,
@@ -222,7 +227,7 @@ func GOSetupContext(ctx context.Context) error {
 			WithOperation("GOSetup")
 	}
 
-	if err := verifyGoArchive(ctx, archivePath, archiveURL); err != nil {
+	if err := verifyFileSHA256(archivePath, expected); err != nil {
 		return err
 	}
 
@@ -260,27 +265,22 @@ func goChecksumURL(archiveURL string) string {
 	return goChecksumBaseURL + name + ".sha256"
 }
 
-// verifyGoArchive checks the downloaded archive against the SHA-256 published
-// by the Go download CDN for the same file name.
-func verifyGoArchive(ctx context.Context, archivePath, archiveURL string) error {
+// fetchGoChecksum returns the SHA-256 published by the Go download CDN for the
+// archive. It never comes from the source mirror, which it is used to check.
+func fetchGoChecksum(ctx context.Context, archiveURL string) (string, error) {
 	sumURL := goChecksumURL(archiveURL)
 
 	body, err := httpclient.New(httpclient.Options{Logger: logger.Slog()}).
 		FetchBytes(ctx, sumURL, goChecksumMaxBytes)
 	if err != nil {
-		return errors.Wrap(err, errors.ErrTypeNetwork,
+		return "", errors.Wrap(err, errors.ErrTypeNetwork,
 			i18n.T("errors.platform.download_go_archive_failed")).
 			WithOperation("GOSetup").
 			WithContext("reason", "fetching SHA-256 checksum failed").
 			WithContext("url", sumURL)
 	}
 
-	expected, err := parseSHA256Sidecar(body)
-	if err != nil {
-		return err
-	}
-
-	return verifyFileSHA256(archivePath, expected)
+	return parseSHA256Sidecar(body)
 }
 
 // parseSHA256Sidecar extracts the hex digest from a .sha256 sidecar file, which

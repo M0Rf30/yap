@@ -4,12 +4,19 @@
 package fetch
 
 import (
+	"context"
+	stderrors "errors"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"strings"
 	"time"
+
+	"github.com/M0Rf30/yap/v2/pkg/errors"
+	"github.com/M0Rf30/yap/v2/pkg/i18n"
+	"github.com/M0Rf30/yap/v2/pkg/logger"
 )
 
 const (
@@ -38,9 +45,20 @@ func MirrorEnviron() map[string]string {
 // mirrorURL returns the address of uri on the configured mirror, or "" when
 // there is no mirror or uri cannot be mirrored: other schemes, URLs carrying
 // credentials, and URLs with a query, which a path-based mirror cannot key.
+//
+// A mirror base that carries credentials or a query is refused, because the
+// address is logged. The warning leaves the value out for the same reason.
 func mirrorURL(uri string) string {
 	base := strings.TrimRight(strings.TrimSpace(os.Getenv(MirrorEnv)), "/")
 	if base == "" {
+		return ""
+	}
+
+	m, err := url.Parse(base)
+	if err != nil || (m.Scheme != "http" && m.Scheme != "https") ||
+		m.Host == "" || m.User != nil || m.RawQuery != "" {
+		logger.Warn(i18n.T("logger.download.warn.invalid_mirror"))
+
 		return ""
 	}
 
@@ -60,9 +78,18 @@ const mirrorDialTimeout = 10 * time.Second
 // leaves room for a mirror that first fetches the file itself.
 var mirrorHeaderTimeout = 30 * time.Second
 
-// limitMirrorWait shortens the connection and header timeouts of client, so an
-// unresponsive mirror does not hold up the original URL for minutes. The retry
-// budget stays: the mirror may hold the only copy left of a file.
+// mirrorStallTimeout bounds how long the mirror may send no data in the middle
+// of a file. It does not limit the whole transfer.
+var mirrorStallTimeout = 30 * time.Second
+
+// errMirrorStalled is a timeout, so the retry policy treats it as transient.
+var errMirrorStalled = errors.Wrap(os.ErrDeadlineExceeded, errors.ErrTypeNetwork,
+	"mirror stopped sending data")
+
+// limitMirrorWait shortens the connection and header timeouts of client and
+// aborts stalled transfers, so an unresponsive mirror does not hold up the
+// original URL for minutes. The retry budget stays: the mirror may hold the
+// only copy left of a file.
 func limitMirrorWait(client *http.Client) {
 	transport, ok := client.Transport.(*http.Transport)
 	if !ok {
@@ -71,6 +98,67 @@ func limitMirrorWait(client *http.Client) {
 
 	transport.DialContext = (&net.Dialer{Timeout: mirrorDialTimeout}).DialContext
 	transport.ResponseHeaderTimeout = mirrorHeaderTimeout
+	client.Transport = stallGuard{next: transport, timeout: mirrorStallTimeout}
+}
+
+// stallGuard aborts a response whose body delivers nothing for timeout.
+type stallGuard struct {
+	next    http.RoundTripper
+	timeout time.Duration
+}
+
+// RoundTrip implements http.RoundTripper.
+func (g stallGuard) RoundTrip(req *http.Request) (*http.Response, error) {
+	ctx, cancel := context.WithCancelCause(req.Context())
+
+	resp, err := g.next.RoundTrip(req.WithContext(ctx))
+	if err != nil {
+		cancel(nil)
+
+		return nil, err
+	}
+
+	resp.Body = &stallBody{
+		ReadCloser: resp.Body,
+		ctx:        ctx,
+		cancel:     cancel,
+		timeout:    g.timeout,
+		timer:      time.AfterFunc(g.timeout, func() { cancel(errMirrorStalled) }),
+	}
+
+	return resp, nil
+}
+
+// stallBody cancels its request when a single Read takes longer than timeout.
+type stallBody struct {
+	io.ReadCloser
+	ctx     context.Context //nolint:containedctx // tells a stall from a caller's cancellation
+	cancel  context.CancelCauseFunc
+	timeout time.Duration
+	timer   *time.Timer
+}
+
+// Read implements io.Reader.
+func (b *stallBody) Read(p []byte) (int, error) {
+	b.timer.Reset(b.timeout)
+
+	n, err := b.ReadCloser.Read(p)
+
+	b.timer.Stop()
+
+	if err != nil && !stderrors.Is(err, io.EOF) && stderrors.Is(context.Cause(b.ctx), errMirrorStalled) {
+		err = errMirrorStalled
+	}
+
+	return n, err
+}
+
+// Close implements io.Closer.
+func (b *stallBody) Close() error {
+	b.timer.Stop()
+	b.cancel(nil)
+
+	return b.ReadCloser.Close()
 }
 
 // mirrorAuth adds the mirror token to requests for the mirror's own origin, so

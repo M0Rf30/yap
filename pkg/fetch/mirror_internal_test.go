@@ -26,6 +26,10 @@ func TestMirrorURL(t *testing.T) {
 		{"ftp", base, "ftp://nginx.org/a.tar.gz", ""},
 		{"credentials", base, "https://user:pw@nginx.org/a.tar.gz", ""},
 		{"query", base, "https://nginx.org/get?f=a.tar.gz", ""},
+		{"mirror with credentials", "https://user:pw@mirror.test", "https://nginx.org/a.tar.gz", ""},
+		{"mirror with query", "https://mirror.test/?token=pw", "https://nginx.org/a.tar.gz", ""},
+		{"mirror without scheme", "mirror.test/raw", "https://nginx.org/a.tar.gz", ""},
+		{"unparsable mirror", "https://us%er:pw@mirror.test", "https://nginx.org/a.tar.gz", ""},
 	}
 
 	for _, tt := range tests {
@@ -225,6 +229,71 @@ func TestFileFallsBackWhenMirrorDoesNotAnswer(t *testing.T) {
 
 	if got := fetchString(t, origin+"/a.txt"); got != "origin" {
 		t.Errorf("content = %q, want origin", got)
+	}
+}
+
+// A mirror that stops in the middle of a file is retried, then given up on.
+func TestFileFallsBackWhenMirrorStalls(t *testing.T) {
+	old := mirrorStallTimeout
+	mirrorStallTimeout = 50 * time.Millisecond
+
+	t.Cleanup(func() { mirrorStallTimeout = old })
+
+	origin, _ := serve(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("origin"))
+	})
+	mirror, seen := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", "100")
+		_, _ = w.Write([]byte("mir"))
+		_ = http.NewResponseController(w).Flush()
+
+		select {
+		case <-r.Context().Done():
+		case <-time.After(5 * time.Second):
+			t.Error("stalled transfer was not abandoned")
+		}
+	})
+
+	t.Setenv(MirrorEnv, mirror)
+
+	destination := filepath.Join(t.TempDir(), "out.txt")
+	opts := mirrorOpts()
+	opts.MaxRetries = 1
+
+	if err := File(context.Background(), destination, origin+"/a.txt", opts); err != nil {
+		t.Fatalf("File failed: %v", err)
+	}
+
+	data, err := os.ReadFile(destination) //nolint:gosec
+	if err != nil || string(data) != "origin" {
+		t.Errorf("content = %q, %v, want origin", data, err)
+	}
+
+	if len(*seen) != 2 {
+		t.Errorf("mirror was tried %d times, want 2", len(*seen))
+	}
+}
+
+// A slow transfer that keeps delivering data is not a stall.
+func TestFileKeepsSlowMirror(t *testing.T) {
+	old := mirrorStallTimeout
+	mirrorStallTimeout = 500 * time.Millisecond
+
+	t.Cleanup(func() { mirrorStallTimeout = old })
+
+	mirror, _ := serve(t, func(w http.ResponseWriter, _ *http.Request) {
+		for range 8 {
+			_, _ = w.Write([]byte("x"))
+			_ = http.NewResponseController(w).Flush()
+
+			time.Sleep(100 * time.Millisecond)
+		}
+	})
+
+	t.Setenv(MirrorEnv, mirror)
+
+	if got := fetchString(t, "https://nginx.org/a.txt"); got != "xxxxxxxx" {
+		t.Errorf("content = %q, want the mirror's file", got)
 	}
 }
 
